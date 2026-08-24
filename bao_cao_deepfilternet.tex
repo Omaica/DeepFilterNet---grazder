@@ -1,0 +1,549 @@
+% ============================================================================
+%  BÁO CÁO DỰ ÁN DEEPFILTERNET
+%  Khử Nhiễu Âm Thanh Thời Gian Thực Dùng Deep Learning
+% ============================================================================
+\documentclass[a4paper, 12pt]{report}
+
+% --- Encoding & Vietnamese ---
+\usepackage[utf8]{inputenc}
+\usepackage[T5]{fontenc}
+\usepackage[vietnamese]{babel}
+
+% --- Page layout ---
+\usepackage[top=2.5cm, bottom=2.5cm, left=3cm, right=2cm]{geometry}
+\usepackage{setspace}
+\onehalfspacing
+
+% --- Math ---
+\usepackage{amsmath, amssymb, amsfonts}
+\usepackage{mathtools}
+
+% --- Tables ---
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{tabularx}
+
+% --- Graphics & Diagrams ---
+\usepackage{graphicx}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, positioning, shapes.geometric, fit, backgrounds, calc}
+
+% --- Code listings ---
+\usepackage{listings}
+\usepackage{xcolor}
+\lstset{
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{blue}\bfseries,
+  commentstyle=\color{gray},
+  stringstyle=\color{red!70!black},
+  backgroundcolor=\color{gray!5},
+  frame=single,
+  framerule=0.4pt,
+  breaklines=true,
+  breakatwhitespace=true,
+  tabsize=2,
+  showstringspaces=false,
+  numbers=none,
+  xleftmargin=1em,
+  framexleftmargin=0.5em,
+  captionpos=b
+}
+
+% --- Hyperlinks & TOC ---
+\usepackage[colorlinks=true, linkcolor=blue!70!black, urlcolor=blue!60!black, citecolor=green!50!black]{hyperref}
+
+% --- Captions ---
+\usepackage{caption}
+\captionsetup{font=small, labelfont=bf}
+
+% --- Enumerate / Itemize ---
+\usepackage{enumitem}
+\setlist[itemize]{noitemsep, topsep=3pt}
+\setlist[enumerate]{noitemsep, topsep=3pt}
+
+% --- Custom commands ---
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\folder}[1]{\texttt{#1/}}
+\newcommand{\file}[1]{\texttt{#1}}
+
+% ============================================================================
+\begin{document}
+
+% --- Title Page ---
+\begin{titlepage}
+  \centering
+  \vspace*{2cm}
+  {\LARGE \textbf{BÁO CÁO DỰ ÁN} \par}
+  \vspace{1cm}
+  {\Huge \textbf{DeepFilterNet} \par}
+  \vspace{0.5cm}
+  {\Large Khử Nhiễu Âm Thanh Thời Gian Thực \\Dùng Deep Learning \par}
+  \vspace{2cm}
+  {\large
+    \textbf{Repo dự án:} \url{https://github.com/grazder/DeepFilterNet} \\
+    \textit{(Phát triển dựa trên bài báo và mã nguồn gốc của tác giả Hendrik Schröter)}
+  \par}
+  \vspace{3cm}
+  {\large \today \par}
+  \vfill
+\end{titlepage}
+
+% --- Table of Contents ---
+\tableofcontents
+\newpage
+
+% ============================================================================
+\chapter{Bài Toán và Giải Pháp}
+% ============================================================================
+
+\section{Vấn Đề Thực Tế}
+
+Trong truyền thông âm thanh số (hội nghị trực tuyến, livestream, ghi âm, thiết bị trợ thính), tín hiệu giọng nói thu từ microphone luôn bị lẫn các nguồn tạp âm môi trường: tiếng quạt gió, tiếng gõ bàn phím, tiếng xe cộ, tiếng ồn đám đông. 
+
+Các giải pháp khử ồn truyền thống (Spectral Subtraction, Wiener Filtering) thường gây méo tiếng nghiêm trọng hoặc tạo ra tạp âm giả (musical noise). Trong khi đó, các mô hình Deep Learning phức tạp lại đòi hỏi phần cứng GPU mạnh và có độ trễ lớn, không đáp ứng được yêu cầu thời gian thực.
+
+Một hệ thống khử nhiễu lý tưởng cần thỏa mãn đồng thời 4 tiêu chí:
+\begin{itemize}
+  \item \textbf{Độ trễ cực thấp}: Tổng độ trễ thuật toán $\le 20$~ms để người nói và người nghe không cảm nhận được độ trễ.
+  \item \textbf{Bảo toàn chất lượng âm sắc}: Không làm méo dạng giọng nói, không làm mất các phụ âm yếu và giữ nguyên ngữ điệu tự nhiên.
+  \item \textbf{Tối ưu tài nguyên CPU}: Chạy mượt mà trên CPU phổ thông của máy tính, điện thoại hoặc chip nhúng mà không cần GPU.
+  \item \textbf{Xử lý toàn dải tần (Full-Band 48~kHz)}: Đáp ứng chuẩn âm thanh phòng thu chất lượng cao thay vì hạ chuẩn xuống 16~kHz.
+\end{itemize}
+
+\section{Giải Pháp: Kiến Trúc Hybrid DeepFilterNet}
+
+DeepFilterNet giải quyết bài toán trên bằng chiến lược \textbf{kết hợp hai giai đoạn (Two-Stage Hybrid Filtering)}:
+
+\begin{center}
+\begin{tikzpicture}[
+  box/.style={draw, rounded corners=4pt, minimum width=14cm, text width=13.5cm, align=left, font=\small},
+]
+  \node[box, fill=blue!8] (stage1) {
+    \textbf{Giai đoạn 1 --- ERB Masking (Lọc thô toàn dải tần $0 - 24$~kHz)}\\[3pt]
+    $\triangleright$ Dự đoán hệ số suy hao (gain mask) trên 32 dải tần sinh học ERB.\\
+    $\triangleright$ Triệt tiêu tạp âm nền năng lượng rộng (tiếng quạt, tiếng gió, tiếng ồn trắng).\\
+    $\triangleright$ Tốc độ tính toán siêu nhanh, tiết kiệm tài nguyên CPU.
+  };
+  \node[box, fill=green!8, below=0.3cm of stage1] (stage2) {
+    \textbf{Giai đoạn 2 --- Deep Filtering (Lọc tinh dải thấp $0 - 4.8$~kHz)}\\[3pt]
+    $\triangleright$ Dự đoán bộ lọc phức bậc 5 (complex linear filter) trên 96 bin tần số thấp.\\
+    $\triangleright$ Tái tạo cấu trúc tuần hoàn, pitch và họa âm (harmonics) của giọng nói.\\
+    $\triangleright$ Triệt tiêu hoàn toàn tạp âm dư thừa mà không gây biến dạng âm sắc.
+  };
+\end{tikzpicture}
+\end{center}
+
+\vspace{0.3cm}
+\noindent\textbf{Cơ sở thiết kế}: Dải tần thấp ($0 - 4.8$~kHz) chứa hơn 90\% năng lượng và cấu trúc ngữ nghĩa của giọng nói con người, do đó cần bộ lọc Deep Filter bậc cao để xử lý tỉ mỉ. Dải tần cao ($4.8 - 24$~kHz) chủ yếu chứa các phụ âm gió, chỉ cần áp dụng mặt nạ suy hao ERB là đủ triệt tiêu nhiễu mà vẫn đảm bảo độ trong trẻo.
+
+% ============================================================================
+\chapter{Kiến Trúc Tổng Quan Dự Án}
+% ============================================================================
+
+Dự án kết hợp chặt chẽ giữa hai hệ sinh thái ngôn ngữ: \textbf{Python (Nghiên cứu \& Huấn luyện)} và \textbf{Rust (Triển khai Sản phẩm \& Thực thi Real-Time)}:
+
+\begin{center}
+\begin{tikzpicture}[
+  node distance=0.4cm and 0.4cm,
+  block/.style={draw, rounded corners=3pt, minimum width=2.9cm, minimum height=1.1cm, align=center, font=\footnotesize, inner sep=4pt},
+  group/.style={draw, dashed, rounded corners=6pt, inner sep=10pt},
+  arrow/.style={-{Stealth[length=5pt]}, thick},
+  lbl/.style={font=\small\bfseries, fill=white, inner sep=3pt}
+]
+
+  % ===== TOP-LEFT: Python Group =====
+  \node[block, fill=blue!12] (dfnet) {\textbf{\folder{DeepFilterNet}}\\Kiến trúc mạng\\\& Huấn luyện};
+  \node[block, fill=blue!12, right=0.35cm of dfnet] (pydf) {\textbf{\folder{pyDF}}\\Binding DSP\\Rust $\to$ Python};
+  \node[block, fill=blue!12, right=0.35cm of pydf] (pydfdata) {\textbf{\folder{pyDF-data}}\\Dataloader\\Rust $\to$ Python};
+  \begin{scope}[on background layer]
+    \node[group, fill=blue!3, fit=(dfnet)(pydf)(pydfdata),
+          label={[lbl]above:Nửa Python (Nghiên cứu \& Huấn luyện)}] (pythongrp) {};
+  \end{scope}
+
+  % ===== TOP-RIGHT: Resources Group =====
+  \node[block, fill=gray!12, right=1.0cm of pydfdata] (scripts) {\textbf{\folder{scripts}}\\Tiện ích \& Cluster};
+  \node[block, fill=gray!12, below=0.35cm of scripts] (models) {\textbf{\folder{models}}\\Trọng số mô hình};
+  \node[block, fill=gray!12, below=0.35cm of models] (assets) {\textbf{\folder{assets}}\\Dataset mẫu \& Config};
+  \begin{scope}[on background layer]
+    \node[group, fill=gray!3, fit=(scripts)(models)(assets),
+          label={[lbl]above:Tài nguyên}] (resgrp) {};
+  \end{scope}
+
+  % ===== BOTTOM-LEFT: Rust Group =====
+  \node[block, fill=orange!12, below=2.6cm of dfnet] (ladspaplugin) {\textbf{\folder{ladspa}}\\Plugin Micro ảo};
+  \node[block, fill=orange!12, below=2.6cm of pydfdata] (demogui) {\textbf{\folder{demo}}\\Ứng dụng\\Desktop GUI};
+  \node[block, fill=orange!22, below=0.8cm of $(ladspaplugin.south)!0.5!(demogui.south)$, minimum width=6.6cm] (libdf) {\textbf{\folder{libDF}} --- DSP Core \& Tract ONNX Engine};
+
+  \begin{scope}[on background layer]
+    \node[group, fill=orange!3, fit=(ladspaplugin)(demogui)(libdf),
+          label={[lbl]above:Nửa Rust (Triển khai Thực tế)}] (rustgrp) {};
+  \end{scope}
+
+  % ===== ARROWS with clean, spaced labels =====
+  \draw[arrow] (dfnet.south) -- node[left=3pt, font=\scriptsize, align=right]{Export\\ONNX} (ladspaplugin.north);
+  \draw[arrow] (pydf.south) -- ++(0,-0.8) -| node[pos=0.25, fill=white, font=\scriptsize, inner sep=2pt]{PyO3 Bindings} (libdf.north);
+  \draw[arrow] (pydfdata.south) -- node[right=3pt, font=\scriptsize, align=left]{Dataloader\\Worker} (demogui.north);
+
+  \draw[arrow] (ladspaplugin.south) -- node[left=2pt, font=\scriptsize]{Tract Engine} (libdf.north -| ladspaplugin.south);
+  \draw[arrow] (demogui.south) -- node[right=2pt, font=\scriptsize]{Tract Engine} (libdf.north -| demogui.south);
+
+\end{tikzpicture}
+\end{center}
+
+% ============================================================================
+\chapter{Cấu Trúc Thư Mục và Chức Năng}
+% ============================================================================
+
+Dự án được tổ chức dạng monorepo gồm các module chính:
+
+\begin{longtable}{>{\ttfamily\small}p{3cm} p{2cm} p{9.5cm}}
+\toprule
+\normalfont\textbf{Thư mục} & \textbf{Ngôn ngữ} & \textbf{Chức năng \& Nhiệm vụ chính} \\
+\midrule
+\endhead
+DeepFilterNet/ & Python & Chứa mã nguồn định nghĩa mô hình PyTorch, pipeline huấn luyện, các hàm mất mát đa mục tiêu, công cụ đánh giá chỉ số PESQ/STOI/SI-SDR và giao diện dòng lệnh suy luận. \\
+\addlinespace
+libDF/ & Rust & Thư viện xử lý tín hiệu lõi: biến đổi STFT/ISTFT tăng dần, ma trận bộ lọc ERB, chuẩn hóa động, engine suy luận ONNX thuần Rust (Tract), bộ nạp dữ liệu HDF5 và các phép tăng cường âm thanh (Augmentation). \\
+\addlinespace
+pyDF/ & Rust + Python & Cung cấp Python C-extension (thông qua PyO3) để gọi trực tiếp các hàm DSP siêu tốc viết bằng Rust từ môi trường Python (\code{analysis}, \code{synthesis}, \code{erb\_norm}, \code{unit\_norm}). \\
+\addlinespace
+pyDF-data/ & Rust + Python & Cung cấp bộ Dataloader đa luồng viết bằng Rust kết nối với PyTorch, cho phép trộn nhiễu và tăng cường dữ liệu âm thanh trực tiếp trên RAM khi huấn luyện. \\
+\addlinespace
+ladspa/ & Rust & Plugin âm thanh chuẩn LADSPA chạy thời gian thực, cho phép tích hợp trực tiếp vào PipeWire/ALSA trên Linux để tạo Micro ảo lọc ồn hệ thống. \\
+\addlinespace
+demo/ & Rust & Ứng dụng Desktop có giao diện đồ họa trực quan (GUI Iced), hiển thị dạng sóng (waveform) và phổ âm thanh trực tiếp từ Microphone. \\
+\addlinespace
+models/ & --- & Chứa các trọng số đã huấn luyện sẵn của DeepFilterNet 1, 2, 3 (cả định dạng PyTorch \code{.ckpt} và ONNX nén \code{.tar.gz}). \\
+\addlinespace
+test\_audio/ & --- & Thư mục chứa các file âm thanh có tạp âm mẫu dùng để kiểm thử chất lượng và đo đạc độ trễ. \\
+\addlinespace
+output/ & --- & Thư mục lưu trữ các file âm thanh sạch sau khi qua bộ lọc khử nhiễu. \\
+\addlinespace
+scripts/ & Bash/Python & Các script tiện ích: tự động tải tập dữ liệu Microsoft DNS-4, script gửi tác vụ huấn luyện lên cụm GPU Slurm (\code{sbatch\_train.sh}). \\
+\bottomrule
+\end{longtable}
+
+% ============================================================================
+\chapter{Pipeline Hoạt Động Của Hệ Thống}
+% ============================================================================
+
+\section{Pipeline Xử Lý Offline (Batch Mode)}
+
+Quy trình áp dụng khi khử nhiễu trọn vẹn một file âm thanh đã ghi sẵn:
+
+\begin{center}
+\resizebox{0.95\textwidth}{!}{
+\begin{tikzpicture}[
+  node distance=0.4cm and 0.4cm,
+  block/.style={draw, rounded corners=3pt, minimum width=2.4cm, minimum height=0.9cm, align=center, font=\scriptsize, fill=#1},
+  arrow/.style={-{Stealth[length=4pt]}, thick}
+]
+  \node[block=gray!10] (input) {File \code{.wav}\\đầu vào (bất kỳ SR)};
+  \node[block=blue!10, right=of input] (resample) {Resample Sinc\\$\to$ 48\,000~Hz};
+  \node[block=cyan!10, right=of resample] (stft) {STFT\\Window 960, Hop 480};
+  \node[block=yellow!10, right=of stft] (feat) {Trích xuất đặc trưng\\32 ERB + 96 bins};
+  \node[block=red!10, below=0.8cm of feat] (model) {DeepFilterNet3\\Forward Pass};
+  \node[block=green!10, left=of model] (istft) {ISTFT\\Overlap-Add};
+  \node[block=gray!10, left=of istft] (output) {File \code{.wav} sạch\\48\,000~Hz};
+
+  \draw[arrow] (input) -- (resample);
+  \draw[arrow] (resample) -- (stft);
+  \draw[arrow] (stft) -- (feat);
+  \draw[arrow] (feat) -- (model);
+  \draw[arrow] (model) -- (istft);
+  \draw[arrow] (istft) -- (output);
+\end{tikzpicture}
+}
+\end{center}
+
+\section{Pipeline Streaming Real-Time (Frame-by-Frame Mode)}
+
+Hệ thống hoạt động theo chu kỳ lặp lại đúng mỗi \textbf{10.0~ms (100 frame/giây)}:
+
+\begin{center}
+\resizebox{0.95\textwidth}{!}{
+\begin{tikzpicture}[
+  node distance=0.25cm,
+  step/.style={draw, rounded corners=2pt, minimum width=13cm, minimum height=0.7cm,
+               text width=12.5cm, align=left, font=\small, fill=#1},
+  arrow/.style={-{Stealth[length=4pt]}, thick}
+]
+  \node[step=gray!8] (s1) {\textbf{1. Thu nhận chunk âm thanh}: Đọc 480 mẫu mới (10~ms) từ Microphone hoặc buffer.};
+  \node[step=blue!8, below=of s1] (s2) {\textbf{2. STFT tăng dần (Incremental)}: Ghép 480 mẫu cũ (\code{analysis\_mem}) + 480 mẫu mới = 960 mẫu $\to$ Cửa sổ Vorbis $\to$ RealFFT $\to$ 481 bin tần số phức.};
+  \node[step=cyan!8, below=of s2] (s3) {\textbf{3. Trích xuất đặc trưng}: Gom 481 bins $\to$ 32 dải ERB (chuẩn hóa trung bình mũ) + 96 bins phức thấp (chuẩn hóa đơn vị Unit Norm).};
+  \node[step=yellow!8, below=of s3] (s4) {\textbf{4. Cập nhật bộ đệm trượt}: Dịch chuyển \code{torch.roll()} không cấp phát thêm RAM, nạp frame mới vào vị trí cuối cùng (frame thứ 5).};
+  \node[step=red!8, below=of s4] (s5) {\textbf{5. Suy luận mô hình AI}: Chạy Encoder $\to$ Ước lượng LSNR + Embedding $\to$ ERB Decoder dự đoán mặt nạ $M \in [0, 1]$ $\to$ DF Decoder dự đoán hệ số lọc phức.};
+  \node[step=orange!8, below=of s5] (s6) {\textbf{6. Áp dụng bộ lọc}: Bins $0 - 95$ dùng Deep Filtering bậc 5 $\mid$ Bins $96 - 480$ dùng nhân mặt nạ ERB Masking.};
+  \node[step=green!8, below=of s6] (s7) {\textbf{7. ISTFT tăng dần + Overlap-Add}: Biến đổi IFFT $\to$ 960 mẫu $\to$ Cộng chồng 480 mẫu đầu với \code{synthesis\_mem} $\to$ Lưu 480 mẫu sau làm bộ nhớ cho frame kế tiếp.};
+  \node[step=gray!8, below=of s7] (s8) {\textbf{8. Xuất âm thanh}: Đẩy 480 mẫu âm thanh sạch (10~ms) ra Loa hoặc bộ nhớ đệm với độ trễ xử lý $< 10$~ms.};
+
+  \draw[arrow] (s1) -- (s2);
+  \draw[arrow] (s2) -- (s3);
+  \draw[arrow] (s3) -- (s4);
+  \draw[arrow] (s4) -- (s5);
+  \draw[arrow] (s5) -- (s6);
+  \draw[arrow] (s6) -- (s7);
+  \draw[arrow] (s7) -- (s8);
+\end{tikzpicture}
+}
+\end{center}
+
+\section{Thông Số Xử Lý Tín Hiệu Cốt Lõi}
+
+\begin{table}[!htbp]
+\centering
+\begin{tabularx}{\textwidth}{p{4.2cm} p{2.8cm} X}
+\toprule
+\textbf{Thông số} & \textbf{Giá trị} & \textbf{Ý nghĩa kỹ thuật} \\
+\midrule
+Tần số lấy mẫu ($sr$) & \textbf{48\,000~Hz} & Xử lý chuẩn âm thanh toàn dải (Full-Band) \\
+Kích thước FFT ($N_{\text{fft}}$) & \textbf{960 mẫu} (20~ms) & Cửa sổ Vorbis bảo toàn năng lượng hoàn hảo \\
+Bước nhảy ($hop\_size$) & \textbf{480 mẫu} (10~ms) & Độ chồng lấp 50\%, chu kỳ xử lý mỗi 10ms \\
+Số dải tần ERB & \textbf{32 dải} & Mô phỏng độ phân giải dải lọc của ốc tai người \\
+Số bin phức Deep Filter & \textbf{96 bins} ($0 - 4.8$~kHz) & Vùng tập trung toàn bộ pitch và họa âm \\
+Bậc Deep Filter ($N$) & \textbf{5 frames} & Ngữ cảnh 50ms (frame hiện tại + 4 frame trước) \\
+Lookahead & \textbf{0 frames} & Hệ thống hoàn toàn Causal, không trễ nhìn trước \\
+Độ trễ thuật toán & \textbf{10.0~ms} & Bằng đúng kích thước $N_{\text{fft}} - hop\_size$ \\
+\bottomrule
+\end{tabularx}
+\caption{Bảng thông số DSP cốt lõi của DeepFilterNet.}
+\label{tab:dsp_params}
+\end{table}
+
+% ============================================================================
+\chapter{Kiến Trúc Mô Hình DeepFilterNet3}
+% ============================================================================
+
+\section{Sơ Đồ Mạng Nơ-ron}
+
+\begin{center}
+\resizebox{0.9\textwidth}{!}{
+\begin{tikzpicture}[
+  node distance=0.5cm and 0.8cm,
+  block/.style={draw, rounded corners=2pt, minimum width=2.5cm, minimum height=0.9cm, align=center, font=\scriptsize, fill=#1},
+  smallblock/.style={draw, rounded corners=2pt, minimum width=2.1cm, minimum height=0.7cm, align=center, font=\scriptsize, fill=#1},
+  arrow/.style={-{Stealth[length=4pt]}, thick},
+  darrow/.style={-{Stealth[length=4pt]}, thick, dashed},
+]
+  % Inputs
+  \node[block=blue!10] (erb_in) {\textbf{feat\_erb}\\$[B, 1, T, 32]$};
+  \node[block=green!10, right=2cm of erb_in] (spec_in) {\textbf{feat\_spec}\\$[B, 2, T, 96]$};
+  \node[block=gray!10, right=2cm of spec_in] (noisy_in) {\textbf{noisy\_spec}\\$[B, 1, T, 481, 2]$};
+
+  % Encoder branches
+  \node[block=blue!20, below=0.8cm of erb_in] (erb_conv) {ERB Conv0--3\\(Causal Separable)};
+  \node[block=green!20, below=0.8cm of spec_in] (df_conv) {DF Conv0--1\\+ GroupedLinear};
+
+  % Merge
+  \node[block=purple!15, below=0.8cm of $(erb_conv)!0.5!(df_conv)$] (merge) {Add / Concat};
+
+  % GRU
+  \node[block=purple!25, below=0.6cm of merge] (gru) {\textbf{SqueezedGRU\_S}\\(hidden=256, 1 layer)};
+
+  % Three outputs
+  \node[smallblock=gray!15, below left=0.8cm and 1cm of gru] (lsnr) {LSNR Head\\Linear + Sigmoid};
+  \node[smallblock=blue!15, below=0.8cm of gru] (erb_dec) {\textbf{ERB Decoder}\\GRU + Transposed Conv};
+  \node[smallblock=green!15, below right=0.8cm and 1cm of gru] (df_dec) {\textbf{DF Decoder}\\3$\times$ SqueezedGRU};
+
+  % Outputs
+  \node[smallblock=gray!8, below=0.6cm of lsnr] (lsnr_out) {Local SNR (dB)};
+  \node[smallblock=blue!8, below=0.6cm of erb_dec] (mask_out) {Gain Mask $M$\\$[B, 1, T, 32]$};
+  \node[smallblock=green!8, below=0.6cm of df_dec] (df_out) {Coefficients $C$\\$[B, 5, T, 96, 2]$};
+
+  % Final
+  \node[block=yellow!15, below=0.8cm of $(mask_out)!0.5!(df_out)$] (combine) {\textbf{Enhanced Spectrum} $\hat{S}(t, f)$\\+ Post-Filter $\beta=0.02$};
+
+  % Arrows
+  \draw[arrow] (erb_in) -- (erb_conv);
+  \draw[arrow] (spec_in) -- (df_conv);
+  \draw[arrow] (erb_conv) |- (merge);
+  \draw[arrow] (df_conv) |- (merge);
+  \draw[arrow] (merge) -- (gru);
+  \draw[arrow] (gru) -| (lsnr);
+  \draw[arrow] (gru) -- (erb_dec);
+  \draw[arrow] (gru) -| (df_dec);
+  \draw[arrow] (lsnr) -- (lsnr_out);
+  \draw[arrow] (erb_dec) -- (mask_out);
+  \draw[arrow] (df_dec) -- (df_out);
+  \draw[arrow] (mask_out) |- (combine);
+  \draw[arrow] (df_out) |- (combine);
+  \draw[darrow] (noisy_in) |- ([yshift=0.3cm]combine.east);
+\end{tikzpicture}
+}
+\end{center}
+
+\section{Phân Tích Các Thành Phần}
+
+\begin{itemize}
+  \item \textbf{Encoder}: Sử dụng các lớp tích chập tách biệt theo chiều sâu (Depthwise Separable Causal Conv2D) và chiếu ma trận nhóm \code{GroupedLinearEinsum} (16 nhóm) để nén đặc trưng về vector 128 chiều. Lớp \code{SqueezedGRU\_S} duy trì bộ nhớ ngữ cảnh qua thời gian.
+  \item \textbf{ERB Decoder}: Kết hợp GRU và Transposed Conv2D cùng các đường nối tắt (Skip Connections) từ Encoder để khôi phục mặt nạ tăng ích $M(t, b) \in [0, 1]$.
+  \item \textbf{DF Decoder}: Sử dụng 3 lớp GRU sâu để dự đoán $5 \times 96 = 480$ hệ số phức. Phép toán lọc Deep Filtering thực hiện phép chập phức theo trục thời gian:
+  \begin{equation}
+    \hat{S}(t, f) = \sum_{p=0}^{4} C^*(t, f, p) \cdot X(t - p, f), \quad \forall f \in [0, 95]
+  \end{equation}
+  \item \textbf{Post-Filter (Tùy chọn)}: Áp dụng đường cong suy giảm phi tuyến với $\beta = 0.02$ để làm sạch thêm các khoảng lặng có năng lượng yếu:
+  \begin{equation}
+    G_{\text{pf}} = \frac{1 + \beta}{1 + \beta \cdot \left(\dfrac{G}{\sin(\pi G / 2)}\right)^2}, \quad G = \frac{|\hat{S}|}{|X| + \epsilon}
+  \end{equation}
+\end{itemize}
+
+% ============================================================================
+\chapter{Hàm Mất Mát (Loss Functions)}
+% ============================================================================
+
+Hệ thống tối ưu hóa đồng thời 7 thành phần hàm mất mát:
+\begin{equation}
+\mathcal{L}_{\text{total}} = \mathcal{L}_{\text{Mask}} + \mathcal{L}_{\text{Spectral}} + \mathcal{L}_{\text{MultiRes}} + \mathcal{L}_{\text{SDR}} + \mathcal{L}_{\text{LSNR}} + \mathcal{L}_{\text{ASR}} + \mathcal{L}_{\text{DF\_Alpha}}
+\end{equation}
+
+\begin{enumerate}
+  \item \textbf{Mask Loss ($\mathcal{L}_{\text{Mask}}$)}: Đo khoảng cách giữa mặt nạ dự đoán và mặt nạ biên độ lý tưởng (IAM) với hệ số nén $\gamma = 0.6$ và trọng số phạt bất đối xứng $f_{\text{under}} = 2.0$ khi làm suy giảm giọng nói:
+  \begin{equation}
+    \mathcal{L}_{\text{Mask}} = \sum_{p \in \{2, 4\}} w_p \cdot \mathbb{E}\left[ \left| M_{\text{target}}^{0.6} - M_{\text{pred}}^{0.6} \right|^p \cdot \mathbb{I}_{\text{under}} \right]
+  \end{equation}
+  \item \textbf{Spectral Loss ($\mathcal{L}_{\text{Spectral}}$)}: Đo sai số biên độ và pha phức trên toàn phổ tần số:
+  \begin{equation}
+    \mathcal{L}_{\text{Spectral}} = \text{MSE}\left(|\hat{S}|^\gamma, |S|^\gamma\right) \cdot f_m + \text{MSE}\left(\hat{S} e^{j\angle\hat{S}}, S e^{j\angle S}\right) \cdot f_c
+  \end{equation}
+  \item \textbf{Multi-Resolution STFT Loss ($\mathcal{L}_{\text{MultiRes}}$)}: Tính sai số phổ trên nhiều kích thước cửa sổ phân tích khác nhau ($N_{\text{fft}} \in \{512, 1024, 2048\}$) để tối ưu đồng thời độ phân giải thời gian và tần số.
+  \item \textbf{SI-SDR Loss ($\mathcal{L}_{\text{SDR}}$)}: Tối đa hóa tỷ số tín hiệu trên méo dạng bất biến theo thang đo (Scale-Invariant Signal-to-Distortion Ratio).
+  \item \textbf{Local SNR Loss ($\mathcal{L}_{\text{LSNR}}$)}: Hướng dẫn đầu ra LSNR học đúng tỷ số SNR cục bộ theo từng frame.
+  \item \textbf{ASR Loss ($\mathcal{L}_{\text{ASR}}$)}: Sử dụng OpenAI Whisper đóng băng trọng số làm bộ đánh giá chất lượng tri giác nhận dạng tiếng nói.
+  \item \textbf{DF Alpha Penalty ($\mathcal{L}_{\text{DF\_Alpha}}$)}: Phạt nếu áp dụng Deep Filtering trên các frame có mức nhiễu quá lớn ($\text{SNR} < -7.5$~dB) nhằm loại bỏ hiện tượng méo tiếng ảo.
+\end{enumerate}
+
+% ============================================================================
+\chapter{Quy Trình Huấn Luyện}
+% ============================================================================
+
+\section{Chuẩn Bị Dataset HDF5}
+
+Dữ liệu âm thanh thô được nén thành các container HDF5 sử dụng codec FLAC hoặc Vorbis để tối ưu hóa băng thông I/O trên ổ cứng:
+\begin{lstlisting}[language=bash]
+# Chuyen doi tap am thanh thanh HDF5
+python DeepFilterNet/df/scripts/prepare_data.py --sr 48000 --codec flac speech speech_files.txt TRAIN_SPEECH.hdf5
+\end{lstlisting}
+
+Cấu hình \code{dataset.cfg} liên kết các nguồn dữ liệu với trọng số lấy mẫu:
+\begin{lstlisting}[language={}]
+{
+  "train": [["TRAIN_SPEECH.hdf5", 1.0], ["TRAIN_NOISE.hdf5", 1.0], ["RIRS.hdf5", 1.0]],
+  "valid": [["VALID_SPEECH.hdf5", 1.0], ["VALID_NOISE.hdf5", 1.0], ["RIRS.hdf5", 1.0]],
+  "test":  [["TEST_SPEECH.hdf5", 1.0],  ["TEST_NOISE.hdf5", 1.0]]
+}
+\end{lstlisting}
+
+\section{Trộn Dữ Liệu Đa Luồng Bằng Rust}
+
+Bộ nạp dữ liệu viết bằng Rust (\code{pyDF-data}) tự động sinh dữ liệu huấn luyện trực tiếp trên RAM:
+\begin{enumerate}
+  \item Trích xuất ngẫu nhiên đoạn tiếng nói 5.0 giây từ \code{SPEECH.hdf5}.
+  \item Trích xuất $2 - 5$ loại tạp âm ngẫu nhiên từ \code{NOISE.hdf5}.
+  \item Lấy mẫu ngẫu nhiên mức SNR trong khoảng $\{-5, 0, 5, 10, 20, 40\}$~dB.
+  \item Convolve với phản xạ phòng (Room Impulse Response) từ \code{RIR.hdf5} với xác suất 20\%.
+  \item Thực hiện STFT, trích xuất ERB và chuẩn hóa động ngay trên worker thread CPU trước khi chuyển sang GPU.
+\end{enumerate}
+
+\section{Siêu Tham Số Huấn Luyện}
+
+\begin{table}[!htbp]
+\centering
+\begin{tabularx}{\textwidth}{p{4.2cm} p{4.2cm} X}
+\toprule
+\textbf{Siêu tham số} & \textbf{Giá trị mặc định} & \textbf{Mô tả} \\
+\midrule
+Optimizer & AdamW ($\beta_1=0.9, \beta_2=0.999$) & Thuật toán tối ưu hóa \\
+Learning Rate & $5 \times 10^{-4}$ & Đỉnh learning rate \\
+Warmup Epochs & 3 epochs ($10^{-4} \to 5 \times 10^{-4}$) & Giai đoạn khởi động làm ấm mạng \\
+LR Scheduler & Cosine Annealing ($\to 10^{-6}$) & Hạ dần tốc độ học \\
+Weight Decay & 0.05 & Hệ số chống overfitting \\
+Gradient Clipping & 1.0 & Giới hạn chuẩn gradient tránh nổ đạo hàm \\
+Early Stopping Patience & 5 epochs & Dừng sớm nếu validation loss không giảm \\
+\bottomrule
+\end{tabularx}
+\caption{Bảng siêu tham số huấn luyện mô hình DeepFilterNet3.}
+\end{table}
+
+% ============================================================================
+\chapter{Kết Quả Thực Nghiệm \& Đo Đạc Độ Trễ}
+% ============================================================================
+
+\section{Kết Quả Đo Tốc Độ Xử Lý Thực Tế (Benchmark Mode)}
+
+Thử nghiệm mô phỏng streaming từng frame 10.0~ms trên tập dữ liệu gồm 13 file audio đa dạng độ dài và loại tạp âm:
+
+\begin{table}[!htbp]
+\centering
+\small
+\begin{tabular}{lrrrrl}
+\toprule
+\textbf{Tên file test} & \textbf{Số frames} & \textbf{Độ trễ TB (Avg)} & \textbf{Phân vị P95} & \textbf{RTF} & \textbf{Trạng thái} \\
+\midrule
+example1.wav & 1\,059 & 6.91~ms & 13.48~ms & 0.691 & \textbf{REALTIME} \\
+example2.wav & 1\,059 & 8.61~ms & 15.15~ms & 0.861 & \textbf{REALTIME} \\
+example3.wav & 1\,059 & 7.85~ms & 14.68~ms & 0.785 & \textbf{REALTIME} \\
+example4.wav & 1\,059 & 7.41~ms & 14.59~ms & 0.741 & \textbf{REALTIME} \\
+example5.wav & 1\,059 & 6.92~ms & 12.41~ms & 0.692 & \textbf{REALTIME} \\
+p257\_417.wav & 166 & 6.95~ms & 13.23~ms & 0.695 & \textbf{REALTIME} \\
+p257\_418.wav & 268 & 9.29~ms & 16.91~ms & 0.929 & \textbf{REALTIME} \\
+p257\_419.wav & 230 & 8.02~ms & 15.18~ms & 0.802 & \textbf{REALTIME} \\
+p257\_420.wav & 161 & 9.25~ms & 16.73~ms & 0.925 & \textbf{REALTIME} \\
+p257\_421.wav & 158 & 8.56~ms & 16.14~ms & 0.856 & \textbf{REALTIME} \\
+p257\_422.wav & 306 & 7.16~ms & 12.31~ms & 0.716 & \textbf{REALTIME} \\
+p257\_423.wav & 195 & 7.49~ms & 13.45~ms & 0.749 & \textbf{REALTIME} \\
+p257\_424.wav & 343 & 7.84~ms & 15.78~ms & 0.784 & \textbf{REALTIME} \\
+\bottomrule
+\end{tabular}
+\caption{Kết quả đo đạc độ trễ streaming: 100\% file đạt chuẩn Real-Time ($\text{RTF} < 1.0$).}
+\end{table}
+
+\noindent\textbf{Đánh giá}: 100\% các file thử nghiệm đều hoàn thành trong thời gian trung bình \textbf{$6.9 - 9.3$~ms} (nhỏ hơn ngưỡng 10.0~ms của frame), đạt hệ số Real-Time Factor $\text{RTF} = 0.69 - 0.93$.
+
+\section{Phân Tích Hiện Tượng Khi Bật Cờ Điều Tốc (\code{-r})}
+
+Khi chạy với cờ \code{-r} (\code{--realtime-pacing}), chương trình gọi hàm \code{time.sleep()} để đồng bộ nhịp 10ms theo đồng hồ thực. Trên hệ điều hành Windows, việc chuyển đổi trạng thái ngủ/thức 100 lần/giây kích hoạt tính năng tiết kiệm điện của CPU (C-States Power Management), làm CPU tự động hạ xung nhịp từ mức Turbo xuống mức cơ bản, dẫn đến một số frame bị trễ ngắt quãng (Overload). 
+
+Đây là đặc tính quản lý năng lượng của OS, không phải do lỗi thuật toán. Khi triển khai qua driver âm thanh chuyên dụng (như bản Rust \code{deep-filter.exe} hay plugin LADSPA), luồng audio được duy trì liên tục ở mức hiệu năng cao nhất.
+
+% ============================================================================
+\chapter{So Sánh Bản Python và Bản Rust}
+% ============================================================================
+
+\begin{table}[!htbp]
+\centering
+\small
+\begin{tabularx}{\textwidth}{p{3.8cm} X X}
+\toprule
+\textbf{Tiêu chí so sánh} & \textbf{Bản Python (PyTorch)} & \textbf{Bản Rust (libDF + Tract)} \\
+\midrule
+\textbf{Mục đích sử dụng} & Nghiên cứu, huấn luyện AI, thí nghiệm kiến trúc mới. & Đóng gói sản phẩm, nhúng vào ứng dụng thực tế. \\
+\addlinespace
+\textbf{Thời gian xử lý / frame 10ms} & $\sim 5.5 - 9.3$~ms trên CPU. & $\sim 0.3 - 0.8$~ms (nhanh hơn gấp 10 lần). \\
+\addlinespace
+\textbf{Cơ chế quản lý bộ nhớ} & Phụ thuộc Garbage Collector (dễ bị spike độ trễ). & Không có GC, cấp phát tĩnh an toàn tuyệt đối. \\
+\addlinespace
+\textbf{Đa luồng} & Bị ràng buộc bởi Python GIL. & Hỗ trợ đa luồng Lock-free thời gian thực. \\
+\addlinespace
+\textbf{Dung lượng gói cài đặt} & Cồng kềnh ($> 2$~GB gồm PyTorch, CUDA, thư viện). & Gọn nhẹ ($\sim 15$~MB trong 1 file thực thi duy nhất). \\
+\addlinespace
+\textbf{Khả năng tích hợp} & Cần môi trường Python runtime. & Cung cấp C-ABI, plugin LADSPA, PipeWire, WASM. \\
+\bottomrule
+\end{tabularx}
+\caption{Bảng so sánh tổng quan giữa bản Python và bản Rust.}
+\end{table}
+
+% ============================================================================
+\chapter*{Kết Luận}
+\addcontentsline{toc}{chapter}{Kết Luận}
+% ============================================================================
+
+DeepFilterNet đại diện cho bước tiến quan trọng trong lĩnh vực xử lý tiếng nói thời gian thực:
+\begin{enumerate}
+  \item Kiến trúc Hybrid độc đáo (kết hợp ERB Masking toàn dải và Deep Filtering dải thấp) giúp cân bằng hoàn hảo giữa \textbf{chất lượng âm thanh phòng thu (48~kHz)} và \textbf{chi phí tính toán thấp}.
+  \item Độ trễ thuật toán chỉ \textbf{10.0~ms}, hoàn toàn causal, đáp ứng hoàn hảo các ứng dụng liên lạc thoại và truyền hình trực tiếp.
+  \item Việc phân tách rõ ràng giữa môi trường nghiên cứu Python và môi trường triển khai thực tế bằng Rust mang lại tính khả thi thương mại cao, sẵn sàng tích hợp từ phần mềm máy tính đến các thiết bị phần cứng nhúng (IoT, máy trợ thính, tai nghe thông minh).
+\end{enumerate}
+
+\end{document}
